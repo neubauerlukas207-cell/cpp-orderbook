@@ -1,0 +1,27 @@
+action,id,side,type,price,qty,tif
+# Ráno: tvůrci trhu staví knihu
+NEW,1,SELL,LIMIT,101.00,50
+NEW,2,SELL,LIMIT,101.50,40
+NEW,3,SELL,LIMIT,101.00,30
+NEW,4,BUY,LIMIT,100.00,60
+NEW,5,BUY,LIMIT,99.50,80
+NEW,6,BUY,LIMIT,100.00,20
+# Agresivní nákup sebere celou hladinu 101.00 (1, pak 3 – časová priorita) a kus 101.50
+NEW,7,BUY,LIMIT,101.50,100
+# Market prodej jde od nejvyššího bidu: 4 a 6 na 100.00, pak 5 na 99.50
+NEW,8,SELL,MARKET,,90
+# FOK, který nejde vyplnit celý – nic se nestane
+NEW,9,BUY,LIMIT,101.50,30,FOK
+# IOC: vezme, co je do 101.50, zbytek zahodí
+NEW,10,BUY,LIMIT,101.50,30,IOC
+# Snížení množství drží prioritu, zvýšení ne
+NEW,11,BUY,LIMIT,99.00,10
+NEW,12,BUY,LIMIT,99.00,10
+MODIFY,11,99.00,25
+# Přecenění přes spread hned obchoduje
+NEW,13,SELL,LIMIT,102.00,15
+MODIFY,13,99.00,15
+CANCEL,12
+CANCEL,12
+# Duplicitní id živého příkazu se odmítne
+NEW,5,BUY,LIMIT,99.50,10
