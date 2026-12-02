@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Instalace clang-format 18.1.8
+        run: pip install clang-format==18.1.8
+      - name: Kontrola formátování
+        run: |
+          clang-format --version
+          git ls-files '*.cpp' '*.hpp' | xargs clang-format --dry-run --Werror
+
+  build:
+    name: ${{ matrix.compiler }} / ${{ matrix.config }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+        config: [release, asan-ubsan]
+        include:
+          - compiler: gcc
+            cxx: g++-14
+          - compiler: clang
+            cxx: clang++-18
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Konfigurace
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_BUILD_TYPE=${{ matrix.config == 'release' && 'Release' || 'RelWithDebInfo' }} \
+            -DOB_SANITIZE=${{ matrix.config == 'release' && 'OFF' || 'ON' }} \
+            -DOB_WERROR=ON
+      - name: Build
+        run: cmake --build build -j "$(nproc)"
+      - name: Testy (scénáře, property test proti referenci, CSV, hash mapa)
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)"
+      - name: Smoke test replaye
+        run: |
+          set -euo pipefail
+          ./build/ob_replay --events examples/session.csv > trades.csv 2> summary.txt
+          cat summary.txt
+          diff -u examples/session.expected.csv trades.csv
+          grep -q "obchodů: 8, objem: 225" summary.txt
+          grep -q "line 27: NEW 5 REJECTED DUPLICATE_ID" summary.txt
+          # vstup ze stdin
+          printf 'NEW,1,SELL,LIMIT,10,5\nNEW,2,BUY,MARKET,,3\n' | ./build/ob_replay - | grep -qx "1,2,1,BUY,10.00,3"
+          # chybný řádek -> návratový kód 1 a číslo řádku
+          status=0
+          printf 'NEW,1,BUY,LIMIT,10,5\nNEW,2,BUY,LIMIT,abc,5\n' | ./build/ob_replay - 2> err.txt > /dev/null || status=$?
+          test "$status" -eq 1
+          grep -q "řádek 2" err.txt
+      - name: Krátký benchmark (pod sanitizery jen kontrola, že běží)
+        if: matrix.config == 'asan-ubsan'
+        run: ./build/ob_bench 50000 > /dev/null
+
+  bench:
+    name: benchmark
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build (Release, GCC 14)
+        run: |
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_BUILD_TYPE=Release -DOB_BUILD_TESTS=OFF
+          cmake --build build -j "$(nproc)" --target ob_bench
+      - name: Benchmark do souhrnu běhu
+        run: |
+          {
+            ./build/ob_bench 2000000
+            echo
+            echo "<sub>$(lscpu | grep 'Model name' | sed 's/  */ /g'), g++-14 -O3</sub>"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
