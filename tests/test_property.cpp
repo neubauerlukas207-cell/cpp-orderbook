@@ -156,21 +156,28 @@ TEST_P(AgainstReference, RandomFlowMatchesNaiveImplementation) {
     for (std::size_t i = 0; i < kSteps; ++i) {
         ASSERT_NO_FATAL_FAILURE(flow.step(book, reference, i));
         ASSERT_NO_THROW(book.check_invariants()) << "krok " << i;
-        ASSERT_EQ(book.best_bid(), reference.depth(Side::Buy).empty()
-                                       ? std::nullopt
-                                       : std::optional<Price>(reference.depth(Side::Buy)[0].price));
-        if (i % 100 == 0) ASSERT_NO_FATAL_FAILURE(expect_same_book(book, reference, i));
+        const auto ref_bids = reference.depth(Side::Buy);
+        const auto ref_asks = reference.depth(Side::Sell);
+        ASSERT_EQ(book.best_bid(),
+                  ref_bids.empty() ? std::nullopt : std::optional<Price>(ref_bids[0].price));
+        ASSERT_EQ(book.best_ask(),
+                  ref_asks.empty() ? std::nullopt : std::optional<Price>(ref_asks[0].price));
+        if (i % 100 == 0) {
+            ASSERT_NO_FATAL_FAILURE(expect_same_book(book, reference, i));
+        }
     }
     ASSERT_NO_FATAL_FAILURE(expect_same_book(book, reference, kSteps));
+}
+
+std::string flow_name(const ::testing::TestParamInfo<Param>& param_info) {
+    return std::string(kProfiles[std::get<0>(param_info.param)].name) + "_seed" +
+           std::to_string(std::get<1>(param_info.param));
 }
 
 INSTANTIATE_TEST_SUITE_P(Flows, AgainstReference,
                          ::testing::Combine(::testing::Range(0, 4),
                                             ::testing::Range<std::uint64_t>(1, 9)),
-                         [](const ::testing::TestParamInfo<Param>& info) {
-                             return std::string(kProfiles[std::get<0>(info.param)].name) + "_seed" +
-                                    std::to_string(std::get<1>(info.param));
-                         });
+                         flow_name);
 
 // Po vyprázdnění knihy přes market příkazy nesmí zůstat nic viset.
 TEST(Property, DrainingBookLeavesItEmpty) {
